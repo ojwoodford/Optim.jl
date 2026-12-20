@@ -29,6 +29,9 @@ The following meta-manifolds construct manifolds out of pre-existing ones:
 
 See `test/multivariate/manifolds.jl` for usage examples.
 
+For a variable whose tangent space has its own coordinates (a rotation, a point on a sphere
+stored in any form, a tuple of blocks), see [Variables that are not arrays](@ref).
+
 Implementing new manifolds is as simple as adding methods `project_tangent!(M::YourManifold,g,x)` and `retract!(M::YourManifold,x)`. If you implement another manifold or optimization method, please contribute a PR!
 
 ## References

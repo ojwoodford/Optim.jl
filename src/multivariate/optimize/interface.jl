@@ -215,12 +215,13 @@ end
 # potentially everything is supplied (besides caches)
 function optimize(
     f,
-    x0::AbstractArray,
+    x0,
     method::AbstractOptimizer,
     options::Options = Options(; default_options(method)...);
     inplace::Bool = true,
     autodiff::ADTypes.AbstractADType = DEFAULT_AD_TYPE,
 )
+    isflatvariable(x0) || return optimize_variable(method, x0, options, inplace, autodiff, f)
     d = promote_objtype(method, x0, autodiff, inplace, f)
     optimize(d, x0, method, options)
 end
@@ -240,12 +241,13 @@ end
 function optimize(
     f,
     g,
-    x0::AbstractArray,
+    x0,
     method::AbstractOptimizer,
     options::Options = Options(; default_options(method)...);
     inplace::Bool = true,
     autodiff::ADTypes.AbstractADType = DEFAULT_AD_TYPE,
 )
+    isflatvariable(x0) || return optimize_variable(method, x0, options, inplace, autodiff, f, g)
     d = promote_objtype(method, x0, autodiff, inplace, f, g)
 
     optimize(d, x0, method, options)
@@ -254,13 +256,13 @@ function optimize(
     f,
     g,
     h,
-    x0::AbstractArray,
+    x0,
     method::AbstractOptimizer,
     options::Options = Options(; default_options(method)...);
     inplace::Bool = true,
     autodiff::ADTypes.AbstractADType = DEFAULT_AD_TYPE,
-   
 )
+    isflatvariable(x0) || return optimize_variable(method, x0, options, inplace, autodiff, f, g, h)
     d = promote_objtype(method, x0, autodiff, inplace, f, g, h)
 
     optimize(d, x0, method, options)

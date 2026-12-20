@@ -525,6 +525,10 @@ dynamically-sized trust region in which the function is assumed to be locally
 quadratic. See Wright and Nocedal and Wright (ch. 4, 2006) for a discussion of
 trust-region methods in practice.
 
+The initial point may also be a variable that is not an array of numbers (a rotation, a point
+on a sphere, a tuple of blocks, a type of your own), defined through
+OptimizationVariableInterface.jl; see "Variables that are not arrays" in the manual.
+
 ## References
  - Nocedal, J., & Wright, S. (2006). Numerical optimization. Springer Science & Business Media.
  - Sun, S., & Nocedal, J. (2023). A trust region method for noisy unconstrained optimization. Mathematical Programming, 202, 445-472.
@@ -544,16 +548,19 @@ end
 
 Base.summary(io::IO, ::NewtonTrustRegion) = print(io, "Newton's Method (Trust Region)")
 
-mutable struct NewtonTrustRegionState{Tx,T,Tg,TH,TC<:TRSubproblemCache} <:
+# `Tx` is the type of the variable, `Tv` of a tangent vector (the same array type when
+# the variable is an array of numbers; see variables.jl). The variables are not `const`,
+# since a variable that is a value is replaced rather than written.
+mutable struct NewtonTrustRegionState{Tx,Tv,T,Tg,TH,TC<:TRSubproblemCache} <:
                AbstractOptimizerState
-    const x::Tx
+    x::Tx
     const g_x::Tg
     const H_x::TH
     f_x::T
-    const x_previous::Tx
+    x_previous::Tx
     f_x_previous::T
-    const s::Tx
-    const x_cache::Tx
+    const s::Tv
+    x_cache::Tx
     const g_cache::Tg
     hard_case::Bool
     reached_subproblem_solution::Bool
@@ -564,13 +571,14 @@ mutable struct NewtonTrustRegionState{Tx,T,Tg,TH,TC<:TRSubproblemCache} <:
     rho::T
     const subproblem_cache::TC
     basis_current::Bool
+    # The last accepted step, used only when x is not an array of numbers
+    const dx::Tv
 end
 
 # NaN is false here, which is what rejects a nonfinite trial point
 step_accepted(state::NewtonTrustRegionState) = state.rho > state.eta
 
 function initial_state(method::NewtonTrustRegion, options, d, x0)
-    T = eltype(x0)
     # Keep track of trust region sizes
     delta = copy(method.initial_delta)
 
@@ -581,16 +589,17 @@ function initial_state(method::NewtonTrustRegion, options, d, x0)
     lambda = NaN
 
     f_x, g_x, H_x = NLSolversBase.value_gradient_hessian!(d, x0)
+    T = isflatvariable(x0) ? eltype(x0) : typeof(f_x)
 
     NewtonTrustRegionState(
-        copy(x0), # Maintain current state in state.x
+        copy_variable(x0), # Maintain current state in state.x
         copy(g_x), # Maintain current gradient in state.g_x
         copy(H_x), # Maintain current Hessian in state.H_x
         f_x, # Maintain current f in state.f_x
-        fill!(similar(x0), NaN), # Maintain previous state in state.x_previous
+        previous_variable(x0), # Maintain previous state in state.x_previous
         oftype(f_x, NaN), # Store previous f in state.f_x_previous
-        fill!(similar(x0), NaN), # Maintain current search direction in state.s
-        fill!(similar(x0), NaN), # Cache to be able to reset state.x
+        tangent_buffer(x0, g_x), # Maintain current search direction in state.s
+        previous_variable(x0), # Cache to be able to reset state.x
         fill!(method.use_fg ? similar(g_x) : empty(g_x), NaN), # Cache to be able to reset state.g_x
         hard_case,
         reached_subproblem_solution,
@@ -605,11 +614,12 @@ function initial_state(method::NewtonTrustRegion, options, d, x0)
             fill!(similar(g_x), NaN),
         ),
         false, # basis_current: g and H are new, so the first solve decomposes
+        isflatvariable(x0) ? empty(g_x) : fill!(similar(g_x), NaN), # Last accepted step in state.dx
     )
 end
 
 
-function update_state!(d::TwiceDifferentiable, state::NewtonTrustRegionState, method::NewtonTrustRegion)
+function update_state!(d::Union{TwiceDifferentiable,VariableObjective}, state::NewtonTrustRegionState, method::NewtonTrustRegion)
     # Rebuild the basis if g or H have been written since it was built. A
     # rejected step writes neither, and shrinking delta does not move it.
     if !state.basis_current
@@ -622,11 +632,16 @@ function update_state!(d::TwiceDifferentiable, state::NewtonTrustRegionState, me
         solve_tr_subproblem!(state.subproblem_cache, state.delta, state.s)
 
     # Maintain a record of current position, to be able to reset it below
-    copyto!(state.x_cache, state.x)
     f_cache = state.f_x
 
     # Update current position
-    state.x .+= state.s
+    if isflatvariable(state.x)
+        copyto!(state.x_cache, state.x)
+        state.x .+= state.s
+    else
+        state.x_cache = sync_variable!(state.x_cache, state.x)
+        state.x = step_variable!(state.x, state.x_cache, state.s)
+    end
 
     # Update the function value and gradient
     if method.use_fg
@@ -702,11 +717,20 @@ function update_state!(d::TwiceDifferentiable, state::NewtonTrustRegionState, me
         # g and H have just been replaced, so the basis no longer describes them
         state.basis_current = false
         # Update history
-        copyto!(state.x_previous, state.x_cache)
+        if isflatvariable(state.x)
+            copyto!(state.x_previous, state.x_cache)
+        else
+            state.x_previous = sync_variable!(state.x_previous, state.x_cache)
+            copyto!(state.dx, state.s)
+        end
         state.f_x_previous = f_cache
     else
         # Reset state
-        copyto!(state.x, state.x_cache)
+        if isflatvariable(state.x)
+            copyto!(state.x, state.x_cache)
+        else
+            state.x = sync_variable!(state.x, state.x_cache)
+        end
         state.f_x = f_cache
         if method.use_fg
             copyto!(state.g_x, state.g_cache)
@@ -717,7 +741,9 @@ function update_state!(d::TwiceDifferentiable, state::NewtonTrustRegionState, me
 end
 
 function assess_convergence(state::NewtonTrustRegionState, d, options::Options)
-    if step_accepted(state)
+    if step_accepted(state) && !isflatvariable(state.x)
+        return assess_variable_convergence(state, options)
+    elseif step_accepted(state)
         # Accept the point and check convergence against all five tolerances,
         # like the default path used by the first-order solvers. The 8-argument
         # method only honors x_abstol and f_reltol, silently ignoring x_reltol
@@ -739,6 +765,11 @@ function assess_convergence(state::NewtonTrustRegionState, d, options::Options)
     end
 end
 
+x_abschange(state::NewtonTrustRegionState) =
+    isflatvariable(state.x) ? x_abschange(state.x, state.x_previous) : variable_abschange(state.dx)
+x_relchange(state::NewtonTrustRegionState) =
+    isflatvariable(state.x) ? x_relchange(state.x, state.x_previous) : oftype(state.f_x, NaN)
+
 # Function value, gradient and Hessian matrix are already updated in update_state!
 update_fgh!(d, state, ::NewtonTrustRegion) = nothing
 
@@ -754,7 +785,7 @@ function trace!(
     dt = Dict()
     dt["time"] = curr_time
     if options.extended_trace
-        dt["x"] = copy(state.x)
+        dt["x"] = copy_variable(state.x)
         dt["g(x)"] = copy(state.g_x)
         dt["h(x)"] = copy(state.H_x)
         dt["delta"] = copy(state.delta)

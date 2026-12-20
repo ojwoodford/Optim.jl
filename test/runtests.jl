@@ -71,6 +71,7 @@ multivariate_tests = [
     "linesearch_handoff",
     "precon",
     "manifolds",
+    "variables",
     "complex",
     "arbitrary_precision",
     "successive_f_tol",

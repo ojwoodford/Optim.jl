@@ -49,8 +49,20 @@ function optimize(
     initial_x::Tx,
     method::M,
     options::Options{T,TCallback} = Options(; default_options(method)...),
-    state = initial_state(method, options, d, initial_x),
+    # Typed so that this method is not ambiguous with optimize(f, g, h, x0, method)
+    state::AbstractOptimizerState = initial_state(method, options, d, initial_x),
 ) where {D<:AbstractObjective,M<:AbstractOptimizer,Tx<:AbstractArray,T,TCallback}
+    return optimize_loop(d, initial_x, method, options, state)
+end
+
+# The main loop of `optimize`, for an initial point of any type (see variables.jl)
+function optimize_loop(
+    d::D,
+    initial_x::Tx,
+    method::M,
+    options::Options{T,TCallback},
+    state,
+) where {D<:AbstractObjective,M<:AbstractOptimizer,Tx,T,TCallback}
     (; callback) = options
 
     t0 = time() # Initial time stamp used to control early stopping by options.time_limit

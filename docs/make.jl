@@ -38,6 +38,7 @@ makedocs(
             "Preconditioners" => "algo/precondition.md",
             "Complex optimization" => "algo/complex.md",
             "Manifolds" => "algo/manifolds.md",
+            "Variables that are not arrays" => "algo/variables.md",
             "Tips and tricks" => "user/tipsandtricks.md",
             "Interior point Newton" => "examples/generated/ipnewton_basics.md",
             "Maximum likelihood estimation" => "examples/generated/maxlikenlm.md",

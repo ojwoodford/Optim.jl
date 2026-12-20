@@ -44,9 +44,14 @@ end
 # failures, so the caller resets the search direction and retries once. They are
 # reported as a return value rather than thrown, since a throw costs far more than
 # an iteration on a cheap objective.
-_linesearch_moved_x(state) = state.alpha > zero(state.alpha) && state.x_ls != state.x
+_linesearch_moved_x(state) = state.alpha > zero(state.alpha) && linesearch_moved_x(state)
 
 function perform_linesearch!(state, method, d)
+    # A variable that is not an array of numbers is searched along its tangent space,
+    # from a zero step (see variables.jl). Otherwise these are `d` and `state.x`.
+    d = linesearch_objective(d, state)
+    x_start = linesearch_start(state)
+
     # Calculate search direction
     dphi_0 = real(dot(state.g_x, state.s))
     # reset the direction if it becomes corrupted
@@ -69,7 +74,7 @@ function perform_linesearch!(state, method, d)
     local ϕalpha
     lssuccess = try
         state.alpha, ϕalpha =
-            method.linesearch!(d, state.x, state.s, state.alpha, state.x_ls, phi_0, dphi_0)
+            method.linesearch!(d, x_start, state.s, state.alpha, state.x_ls, phi_0, dphi_0)
         _linesearch_moved_x(state)
     catch ex
         if ex isa LineSearches.LineSearchException
@@ -86,7 +91,7 @@ function perform_linesearch!(state, method, d)
         method.alphaguess!(method.linesearch!, state, phi_0, dphi_0, d)
         lssuccess = try
             state.alpha, ϕalpha =
-                method.linesearch!(d, state.x, state.s, state.alpha, state.x_ls, phi_0, dphi_0)
+                method.linesearch!(d, x_start, state.s, state.alpha, state.x_ls, phi_0, dphi_0)
             _linesearch_moved_x(state)
         catch ex2
             if ex2 isa LineSearches.LineSearchException
@@ -99,7 +104,7 @@ function perform_linesearch!(state, method, d)
     end
     # Store current x and f(x) for next iteration
     state.f_x_previous = phi_0
-    copyto!(state.x_previous, state.x)
+    store_previous_x!(state)
     if hasproperty(state, :g_x_previous)
         copyto!(state.g_x_previous, state.g_x)
     end

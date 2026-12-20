@@ -26,7 +26,7 @@ import NaNMath               # for functions that ignore NaNs (no poisoning)
 
 using Printf: @printf        # For printing, maybe look into other options
 
-using FillArrays: Fill       # For handling scalar bounds in Fminbox
+using FillArrays: Fill, Zeros # For handling scalar bounds in Fminbox, and line searches from a zero step
 
 # objective and constraints types and functions relevant to them.
 using NLSolversBase:
@@ -147,6 +147,7 @@ include("multivariate/precon.jl") # preconditioning functionality
 # utilities
 include("utilities/generic.jl") # generic utilities
 include("utilities/update.jl")  # trace code
+include("multivariate/variables.jl") # variables that are not arrays of numbers
 
 # Unconstrained optimization
 ## Grid Search
