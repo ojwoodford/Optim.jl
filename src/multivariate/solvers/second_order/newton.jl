@@ -17,6 +17,10 @@ a special factorization from the package `PositiveFactorizations.jl` to ensure
 that each search direction is a direction of descent. See Wright and Nocedal and
 Wright (ch. 6, 1999) for a discussion of Newton's method in practice.
 
+The initial point may also be a variable that is not an array of numbers (a rotation, a point
+on a sphere, a tuple of blocks, a type of your own), defined through
+OptimizationVariableInterface.jl; see "Variables that are not arrays" in the manual.
+
 ## References
  - Nocedal, J. and S. J. Wright (1999), Numerical optimization. Springer Science 35.67-68: 7.
 """
@@ -29,7 +33,9 @@ end
 
 Base.summary(io::IO, ::Newton) = print(io, "Newton's Method")
 
-mutable struct NewtonState{Tx,Tg,TH,T,F<:Cholesky} <: AbstractOptimizerState
+# `Tx` is the type of the variable, `Tv` of a tangent vector (the same array type when
+# the variable is an array of numbers; see variables.jl)
+mutable struct NewtonState{Tx,Tv,Tg,TH,T,F<:Cholesky} <: AbstractOptimizerState
     x::Tx
     g_x::Tg
     H_x::TH
@@ -37,33 +43,36 @@ mutable struct NewtonState{Tx,Tg,TH,T,F<:Cholesky} <: AbstractOptimizerState
     x_previous::Tx
     f_x_previous::T
     F::F
-    s::Tx
+    s::Tv
     # Trial iterate produced by update_state! / update_fgh!. Committed to
     # state.x / state.g_x / state.H_x / state.f_x by accept_step! once validated.
     x_candidate::Tx
     g_candidate::Tg
     H_candidate::TH
     f_candidate::T
-    @add_linesearch_fields()
+    # Line search: the accepted point, or the accepted tangent step if x is not an array of numbers
+    x_ls::Tv
+    alpha::T
 end
 
 function initial_state(method::Newton, options, d, x0)
     f_x, g_x, H_x = NLSolversBase.value_gradient_hessian!(d, x0)
 
     NewtonState(
-        copy(x0), # Maintain current state in state.x
+        copy_variable(x0), # Maintain current state in state.x
         copy(g_x), # Maintain current gradient in state.g_x
         copy(H_x), # Maintain current Hessian in state.H_x
         f_x, # Maintain current f in state.f_x
-        fill!(similar(x0), NaN), # Maintain previous state in state.x_previous
+        previous_variable(x0), # Maintain previous state in state.x_previous
         oftype(f_x, NaN), # Store previous f in state.f_x_previous
         Cholesky(similar(H_x, 0, 0), :U, 0),
-        fill!(similar(x0), NaN), # Maintain current search direction in state.s
-        fill!(similar(x0), NaN), # Trial iterate in state.x_candidate
+        tangent_buffer(x0, g_x), # Maintain current search direction in state.s
+        isflatvariable(x0) ? fill!(similar(x0), NaN) : copy_variable(x0), # Trial iterate in state.x_candidate
         fill!(similar(g_x), NaN), # Trial gradient in state.g_candidate
         similar(H_x), # Trial Hessian in state.H_candidate
         oftype(f_x, NaN), # Trial f value in state.f_candidate
-        @initial_linesearch()...,
+        tangent_buffer(x0, g_x), # Buffer of x for line search in state.x_ls
+        isflatvariable(x0) ? real(oneunit(eltype(x0))) : oneunit(f_x), # Keep track of step size in state.alpha
     )
 end
 
@@ -93,7 +102,7 @@ function update_state!(d, state::NewtonState, method::Newton)
     lssuccess = perform_linesearch!(state, method, d)
 
     # Propose trial iterate (do NOT mutate state.x; accept_step! commits)
-    copyto!(state.x_candidate, state.x_ls)
+    propose_linesearch_point!(state)
     return !lssuccess # break on linesearch error
 end
 
@@ -109,21 +118,33 @@ function accept_step!(d, state::NewtonState, method::Newton, options)
     if !isfinite(state.f_candidate) ||
        !all(isfinite, state.g_candidate) ||
        !all(isfinite, state.H_candidate) ||
-       !all(isfinite, state.x_candidate)
+       !all(isfinite, isflatvariable(state.x) ? state.x_candidate : state.x_ls)
         return false
     end
-    copyto!(state.x, state.x_candidate)
+    if isflatvariable(state.x)
+        copyto!(state.x, state.x_candidate)
+    else
+        state.x = sync_variable!(state.x, state.x_candidate)
+    end
     copyto!(state.g_x, state.g_candidate)
     copyto!(state.H_x, state.H_candidate)
     state.f_x = state.f_candidate
     return true
 end
 
+x_abschange(state::NewtonState) =
+    isflatvariable(state.x) ? x_abschange(state.x, state.x_previous) : variable_abschange(state.x_ls)
+x_relchange(state::NewtonState) =
+    isflatvariable(state.x) ? x_relchange(state.x, state.x_previous) : oftype(state.f_x, NaN)
+assess_convergence(state::NewtonState, d, options::Options) =
+    isflatvariable(state.x) ? invoke(assess_convergence, Tuple{AbstractOptimizerState,Any,Options}, state, d, options) :
+    assess_variable_convergence(state, options)
+
 function trace!(tr, d, state::NewtonState, iteration::Integer, ::Newton, options::Options, curr_time = time())
     dt = Dict()
     dt["time"] = curr_time
     if options.extended_trace
-        dt["x"] = copy(state.x)
+        dt["x"] = copy_variable(state.x)
         dt["g(x)"] = copy(state.g_x)
         dt["h(x)"] = copy(state.H_x)
         dt["Current step size"] = state.alpha
